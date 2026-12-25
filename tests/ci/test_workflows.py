@@ -76,6 +76,13 @@ def test_lock_only_dependency_updates_rebuild_the_docker_image_on_pull_requests(
 	assert 'uv.lock' in yaml.safe_load((WORKFLOWS / 'docker.yml').read_text())[True]['pull_request']['paths']
 
 
+def test_docker_diagnostics_consume_output_without_sigpipe():
+	dockerfile = (WORKFLOWS.parents[1] / 'Dockerfile').read_text()
+	assert "sed -n '1,7p' /etc/os-release" in dockerfile
+	assert "bash --version | sed -n '1p'" in dockerfile
+	assert "dpkg --version | sed -n '1p'" in dockerfile
+
+
 def test_the_wheel_smoke_test_imports_the_wheel_not_the_checkout():
 	"""`python -c` puts the cwd first on sys.path: run from the repo root it imports ./browser_use, not the wheel."""
 	steps = yaml.safe_load((WORKFLOWS / 'publish.yml').read_text())['jobs']['publish_to_pypi']['steps']
