@@ -86,9 +86,9 @@ RUN (echo "[i] Docker build for Browser Use $(cat /VERSION.txt) starting..." \
     && echo "CODE_DIR=${CODE_DIR} DATA_DIR=${DATA_DIR} PATH=${PATH}" \
     && echo \
     && uname -a \
-    && cat /etc/os-release | head -n7 \
-    && which bash && bash --version | head -n1 \
-    && which dpkg && dpkg --version | head -n1 \
+    && sed -n '1,7p' /etc/os-release \
+    && which bash && bash --version | sed -n '1p' \
+    && which dpkg && dpkg --version | sed -n '1p' \
     && echo -e '\n\n' && env && echo -e '\n\n' \
     && which python && python --version \
     && which pip && pip --version \
