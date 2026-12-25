@@ -50,9 +50,13 @@ def test_pull_requests_never_push_docker_images():
 	assert gha_if(job['if'], event('pull_request', 'refs/pull/6314/merge')) is False
 
 
-def test_docker_publish_uses_environment_scoped_credentials():
+def test_docker_publish_uses_repository_ghcr():
 	job = yaml.safe_load((WORKFLOWS / 'docker.yml').read_text())['jobs']['build_publish_image']
-	assert job['environment'] == 'Docker Hub username'
+	text = (WORKFLOWS / 'docker.yml').read_text()
+	assert 'browseruse/browseruse' not in text
+	assert 'ghcr.io/${{ github.repository }}' in text
+	assert 'DOCKER_USERNAME' not in text
+	assert 'DOCKER_PASSWORD' not in text
 
 
 def test_every_docker_image_is_built_and_run_on_pull_requests_before_one_is_pushed():
