@@ -1,4 +1,4 @@
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from starlette.testclient import TestClient
 
@@ -42,6 +42,60 @@ def test_private_preview(monkeypatch):
 	assert client.post('/qiwa/login').json() == {'status': 'verification'}
 	assert spawn.call_args.args[-1] == 'login'
 	assert 'QIWA_PREVIEW_TOKEN' not in spawn.call_args.kwargs['env']
+
+
+def test_live_browser_uses_remote_cdp_url_when_configured(monkeypatch):
+	from docker.live import live_browser
+
+	cdp_url = 'wss://browser.example.test/connect?apiKey=secret'
+	monkeypatch.setenv('REMOTE_BROWSER_CDP_URL', cdp_url)
+	with patch('docker.live.Browser') as browser:
+		assert live_browser('https://example.test') is browser.return_value
+	browser.assert_called_once_with(cdp_url=cdp_url, allowed_domains=['https://example.test'])
+
+
+def test_live_browser_defaults_to_local_chromium(monkeypatch):
+	from docker.live import live_browser
+
+	monkeypatch.delenv('REMOTE_BROWSER_CDP_URL', raising=False)
+	with patch('docker.live.Browser') as browser:
+		assert live_browser('https://example.test') is browser.return_value
+	browser.assert_called_once_with('chromium', headless=True, allowed_domains=['https://example.test'])
+
+
+def test_live_passes_remote_cdp_url_only_to_browser_worker(monkeypatch):
+	class Input:
+		def write(self, data):
+			pass
+
+		async def drain(self):
+			pass
+
+		def close(self):
+			pass
+
+	class Output:
+		async def readline(self):
+			return b'{"image":"","status":"manual"}\n'
+
+	process = Mock(returncode=0, stdin=Input(), stdout=Output())
+	process.wait = AsyncMock(return_value=0)
+	spawn = AsyncMock(return_value=process)
+	remote_url = 'wss://browser.example.test/connect?apiKey=secret'
+	monkeypatch.setenv('QIWA_PREVIEW_TOKEN', 'preview-test')
+	monkeypatch.setenv('REMOTE_BROWSER_CDP_URL', remote_url)
+	monkeypatch.setattr(service, 'live_count', 0)
+	monkeypatch.setattr(service.asyncio, 'create_subprocess_exec', spawn)
+
+	with TestClient(service.app) as client:
+		with client.websocket_connect('/live', headers={'Authorization': 'Bearer preview-test'}) as ws:
+			ws.send_json([])
+			assert ws.receive_json()['status'] == 'manual'
+
+	child_env = spawn.call_args.kwargs['env']
+	assert child_env['REMOTE_BROWSER_CDP_URL'] == remote_url
+	assert 'QIWA_PREVIEW_TOKEN' not in child_env
+	assert 'BROWSER_USE_API_KEY' not in child_env
 
 
 def test_live_requires_private_bearer(monkeypatch):

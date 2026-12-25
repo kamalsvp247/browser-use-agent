@@ -56,6 +56,12 @@ SELECT = r"""(wanted => {
 })""".replace('REVIEW_PAGE', REVIEW)
 
 
+def live_browser(origin: str) -> Browser:
+	if cdp_url := os.environ.get('REMOTE_BROWSER_CDP_URL'):
+		return Browser(cdp_url=cdp_url, allowed_domains=[origin])
+	return Browser('chromium', headless=True, allowed_domains=[origin])
+
+
 def apply(h, event):
 	kind = event['kind']
 	if kind == 'text':
@@ -103,7 +109,7 @@ def apply(h, event):
 
 
 async def run(origin=ORIGIN):
-	browser = Browser('chromium', headless=True, allowed_domains=[origin])
+	browser = live_browser(origin)
 	try:
 		os.environ.update(await browser.start())
 		from browser_harness import helpers as h
