@@ -121,6 +121,8 @@ async def live(ws: WebSocket):
 				ANONYMIZED_TELEMETRY='false',
 				BROWSER_USE_AUTO_LOGIN='0',
 			)
+			if remote_cdp_url := os.environ.get('REMOTE_BROWSER_CDP_URL'):
+				env['REMOTE_BROWSER_CDP_URL'] = remote_cdp_url
 			proc = await asyncio.create_subprocess_exec(
 				sys.executable,
 				'-I',

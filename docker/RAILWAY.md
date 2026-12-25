@@ -12,6 +12,9 @@ Set two private Railway variables before submitting tasks.
 
 - BROWSER_SERVICE_TOKEN is a long random bearer token you generate for your client.
 - BROWSER_USE_API_KEY pays for the default model. Chromium runs locally.
+- REMOTE_BROWSER_CDP_URL is optional. Set it to a remote browser's WebSocket CDP URL to use that browser for
+  `/live`; otherwise `/live` launches local Chromium. Store the complete URL, including any query-string key, as a
+  private Railway variable. The live flow still pauses for you to handle CAPTCHA, OTP, and booking-review steps.
 
 GET /health returns {"ok":true} for a running process even without keys.
 POST /run accepts one task at a time per replica. Use a client timeout longer
