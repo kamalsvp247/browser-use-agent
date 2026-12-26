@@ -56,6 +56,8 @@ async def live_ui(request: Request) -> HTMLResponse:
 body{font:16px system-ui;max-width:900px;margin:2rem auto;padding:0 1rem;color:#17202a}
 input,button{font:inherit;padding:.55rem;margin:.2rem}#screen{display:block;width:100%;height:auto;border:1px solid #888;touch-action:none}
 #status{font-weight:600}.controls{margin:.5rem 0}.warning{color:#7a2c00}
+#screen:focus{outline:3px solid #00766c;outline-offset:3px}
+#keyboard{font-weight:600;color:#00655c}
 </style>
 <h1>Qiwa live browser</h1>
 <div id="block" role="alert" class="warning" hidden></div>
@@ -71,10 +73,11 @@ this page or token. Verify OTP and all booking/payment details yourself.</p>
   <button id="connect">Connect</button>
   <span id="status">Disconnected</span>
 </div>
-<img id="screen" alt="Live Qiwa browser screen">
+<p id="keyboard">Click a field in the remote screen and type directly. Tab moves between fields. Esc releases the keyboard.</p>
+<img id="screen" tabindex="-1" draggable="false" aria-describedby="keyboard" alt="Live Qiwa browser screen">
 <div class="controls">
-  <input type="password" id="text" maxlength="256" autocomplete="off" placeholder="Text to type into focused page field">
-  <button id="type">Type text</button>
+  <input type="password" id="text" maxlength="256" autocomplete="off" placeholder="Optional text input">
+  <button id="type">Send text</button>
   <button data-key="Tab">Tab</button><button data-key="Enter">Enter</button>
   <button data-key="Backspace">Backspace</button>
   <input id="choice" maxlength="120" autocomplete="off" placeholder="Exact visible option">
@@ -91,10 +94,19 @@ submit OTPs, or confirm a booking/payment for you.</p>
 const $=id=>document.getElementById(id), screen=$('screen'), status=$('status');
 let socket=null, busy=false, refresh, pending;
 function send(events){
-  if(!socket||socket.readyState!==WebSocket.OPEN||busy||socket.stopping)return;
+  if(!socket||socket.readyState!==WebSocket.OPEN||socket.stopping)return;
   clearTimeout(refresh);
+  // Keep clicks and typing ordered while a screenshot is in flight.
+  const queue=socket.queue;
+  for(const event of events){
+    const last=queue.at(-1);
+    if(last?.kind==='text' && event.kind==='text' && last.text.length+event.text.length<=256)
+      last.text+=event.text;
+    else queue.push(event);
+  }
+  if(busy)return;
   busy=true;
-  socket.send(JSON.stringify(events));
+  socket.send(JSON.stringify(queue.splice(0,8)));
 }
 async function connect(){
   if(socket && socket.readyState!==WebSocket.CLOSED)return;
@@ -115,6 +127,7 @@ async function connect(){
     pending=null;
     status.textContent='Starting cloud browser…';
     socket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/live');
+    socket.queue=[];
     socket.stopping=false;
     socket.onopen=event=>{if(event.target!==socket)return;socket.send(JSON.stringify({ticket}));send([]);};
     socket.onmessage=event=>{
@@ -126,6 +139,9 @@ async function connect(){
         $('block').textContent='Qiwa blocked this remote session. Contact Qiwa support'+
           (frame.support_id?' with Support ID '+frame.support_id:'')+'.';
         $('block').hidden=false;
+        socket.queue.length=0;
+        socket.stopping=true;
+        screen.blur();
         status.textContent='Blocked';
         screen.removeAttribute('src');
         $('text').value='';
@@ -134,13 +150,15 @@ async function connect(){
       }
       status.textContent=frame.status||'Connected';
       if(frame.image)screen.src='data:image/jpeg;base64,'+frame.image;
-      if(!socket.stopping)
-        refresh=setTimeout(()=>{if(event.target===socket)send([]);},1500);
+      if(socket.queue.length){send([]);return;}
+      refresh=setTimeout(()=>{if(event.target===socket)send([]);},1500);
     };
     socket.onclose=event=>{
       if(event.target!==socket)return;
       clearTimeout(refresh);
       busy=false;
+      socket.queue.length=0;
+      screen.blur();
       $('connect').disabled=false;
       $('text').value='';
       screen.removeAttribute('src');
@@ -154,7 +172,23 @@ async function connect(){
   }catch(error){$('connect').disabled=false;status.textContent=error.message;}
 }
 $('connect').onclick=connect;
+const editingKeys=new Set(['Tab','Backspace','Delete','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Enter']);
+screen.onkeydown=event=>{
+  if(event.isComposing||event.ctrlKey||event.metaKey||event.altKey)return;
+  if(event.key==='Escape'){screen.blur();return;}
+  if(!screen.hasAttribute('src'))return;
+  if(editingKeys.has(event.key)){
+    if(event.shiftKey)return;
+    event.preventDefault();
+    send([{kind:'key',key:event.key}]);
+  }else if(Array.from(event.key).length===1){
+    event.preventDefault();
+    send([{kind:'text',text:event.key}]);
+  }
+};
 screen.onclick=event=>{
+  if(!screen.naturalWidth)return;
+  screen.focus({preventScroll:true});
   const r=screen.getBoundingClientRect();
   send([{kind:'click',x:Math.round((event.clientX-r.left)*screen.naturalWidth/r.width),
     y:Math.round((event.clientY-r.top)*screen.naturalHeight/r.height)}]);
@@ -176,6 +210,7 @@ $('cancel').onclick=()=>{
   if(!socket||socket.stopping||socket.readyState!==WebSocket.OPEN)return;
   clearTimeout(refresh);
   status.textContent='Stopping…';
+  socket.queue.length=0;
   socket.stopping=true;
   socket.send("null");
 };
