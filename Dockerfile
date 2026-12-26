@@ -191,7 +191,8 @@ RUN \
      ) | tee -a /VERSION.txt
 
 # Editable installs and the Railway entrypoint must be readable by the runtime user.
-RUN chmod -R a+rX /app/browser_use /app/docker
+RUN chmod -R a+rX /app/browser_use /app/docker \
+    && chmod a+x /app/docker/entrypoint.sh
 
 RUN mkdir -p "$DATA_DIR/profiles/default" \
     && chown -R $BROWSERUSE_USER:$BROWSERUSE_USER "$DATA_DIR" "$DATA_DIR"/* \
@@ -209,4 +210,4 @@ EXPOSE 9222
 # HEALTHCHECK --interval=30s --timeout=20s --retries=15 \
 #     CMD curl --silent 'http://localhost:8000/health/' | grep -q 'OK'
 
-ENTRYPOINT ["browser-use"]
+ENTRYPOINT ["/app/docker/entrypoint.sh"]

@@ -1,8 +1,10 @@
 # Standalone Railway service
 
-Deploy this repository from its root. Railway reads railway.toml and replaces the
-Docker CLI entrypoint with the HTTP server. Remove any conflicting custom start
-command. The service reads PORT and listens on all interfaces.
+Deploy this repository from its root. Railway reads railway.toml and starts the
+HTTP server. The Docker entrypoint dispatches Railway's Python start command
+directly while preserving the `browser-use` CLI as the default container command.
+Remove any conflicting custom start command. The service reads PORT and listens
+on all interfaces.
 
 Use an isolated service for a single trusted operator. Agents write and execute
 Python and can access resources on the service network. Keep it private, avoid
