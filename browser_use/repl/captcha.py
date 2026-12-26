@@ -8,6 +8,10 @@ daemon's event buffer continuously (EventPump, or ax.AxHelpers in ultrafast mode
 Any other browser rejects the methods: solve_captcha() then reports "solver unavailable".
 A cell timeout kills the worker; the solver state is saved next to the cells, so the next worker still knows a running
 solve.
+
+When a captchaSolverStarted event is seen, report() (called at the end of every cell) automatically waits for the
+solver to finish instead of only printing a notice that asks the model to call solve_captcha(). The model still has
+solve_captcha() available for explicit waits, but the loop no longer depends on the model noticing the notice.
 """
 
 from __future__ import annotations
@@ -30,7 +34,11 @@ STARTED, FINISHED = 'BrowserUse.captchaSolverStarted', 'BrowserUse.captchaSolver
 
 
 class Captcha:
-	"""Solver state from the started/finished events, and solve_captcha() for the agent."""
+	"""Solver state from the started/finished events, and solve_captcha() for the agent.
+
+	When a started event is observed, the next report() (end of cell) automatically waits for the solver
+	so the model does not have to call solve_captcha() itself.
+	"""
 
 	def __init__(self, cdp: Callable[..., dict], path: Path | None = None, *, off: bool = False):
 		"""path: where the state survives a worker restart within one Repl (which deletes it when it is created).
@@ -173,7 +181,11 @@ class Captcha:
 					pass
 
 	def report(self) -> str:
-		"""Lines for the cell's output: solves that ended since the last report, and a running one."""
+		"""Lines for the cell's output: solves that ended since the last report, and any running one.
+
+		If a captchaSolverStarted event was seen and a solve is still active, automatically wait for it
+		(same logic as solve()) so the model does not need to call solve_captcha() itself.
+		"""
 		with self._lock:
 			self._prune()
 			self.shown = self.reported
@@ -182,6 +194,7 @@ class Captcha:
 			if done:
 				self._save()
 		self._release()  # a solve closed as lost, or one that ended while the worker restarted
+
 		lines = []
 		for f in done:
 			what, s = f.get('vendor') or 'captcha', round((f.get('durationMs') or 0) / 1000)
@@ -192,6 +205,25 @@ class Captcha:
 				if f.get('lost')
 				else f'[captcha solver: {what} stopped unsolved after {s}s; handle it yourself or find another route]'
 			)
+
+		# Auto-wait when a started event is still active (no need for the model to call solve_captcha)
+		if active and not self.off:
+			result = self.solve(timeout=SOLVE_S)
+			if result.get('solved'):
+				lines.append(f"[captcha solver: auto-waited and solved in {result['seconds']}s]")
+			elif result.get('detail') == 'still solving':
+				lines.append(
+					f"[captcha solver: still solving after auto-wait of {result['seconds']}s; "
+					"call solve_captcha() again or handle it yourself]"
+				)
+			else:
+				lines.append(
+					f"[captcha solver: auto-wait finished — {result.get('detail', 'unknown')}]"
+				)
+			# Refresh active after the wait so we don't re-print the old notice
+			with self._lock:
+				active = list(self.active.values())
+
 		for a in active:
 			lines.append(
 				f'[captcha solver: solving {a.get("vendor") or "a captcha"} on {str(a.get("url", ""))[:200]} for '
