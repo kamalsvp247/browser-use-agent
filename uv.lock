@@ -101,6 +101,11 @@ dependencies = [
     { name = "uuid7" },
 ]
 
+[package.optional-dependencies]
+railway = [
+    { name = "browser-use-sdk" },
+]
+
 [package.dev-dependencies]
 dev = [
     { name = "build" },
@@ -119,6 +124,7 @@ dev = [
 requires-dist = [
     { name = "browser-harness", specifier = "==0.1.16" },
     { name = "browser-use", extras = ["anthropic", "google"], marker = "extra == 'all'" },
+    { name = "browser-use-sdk", marker = "extra == 'railway'", specifier = "==3.12.1" },
     { name = "genai-prices", specifier = "==0.2.4" },
     { name = "google-genai", specifier = "==2.34.0" },
     { name = "idna", specifier = "==3.20" },
@@ -129,7 +135,7 @@ requires-dist = [
     { name = "python-dotenv", specifier = "==1.2.4" },
     { name = "uuid7", specifier = "==0.1.0" },
 ]
-provides-extras = ["anthropic", "google", "mcp", "cli", "all"]
+provides-extras = ["anthropic", "google", "mcp", "cli", "all", "railway"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -143,6 +149,20 @@ dev = [
     { name = "pytest-xdist", specifier = "==3.8.0" },
     { name = "pyyaml", specifier = "==6.0.3" },
     { name = "ruff", specifier = "==0.14.14" },
+]
+
+[[package]]
+name = "browser-use-sdk"
+version = "3.12.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "httpx" },
+    { name = "idna" },
+    { name = "pydantic" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/eb/3f/f315f76246b0793cbb287c5373541eaec86736cd6b7a25410c8664d7564e/browser_use_sdk-3.12.1.tar.gz", hash = "sha256:94c2a870e5ec5072b21661a6f4fecbf106dabe1c40e8790c6702081c52f39d2f", size = 74124, upload-time = "2026-10-17T04:34:08.005Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/00/37/691c9185d6736bf58995500fe019bef4fa818c29031b682dbe20bb3534a6/browser_use_sdk-3.12.1-py3-none-any.whl", hash = "sha256:4b3be371f38b4103384b7288dacdfc90d1265d06912d56974f9d67fcbe605fd7", size = 100214, upload-time = "2026-10-17T04:34:06.794Z" },
 ]
 
 [[package]]

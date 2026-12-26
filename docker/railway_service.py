@@ -3,6 +3,7 @@
 import asyncio
 import hmac
 import json
+import logging
 import os
 import secrets
 import signal
@@ -60,6 +61,8 @@ input,button{font:inherit;padding:.55rem;margin:.2rem}#screen{display:block;widt
 <div id="block" role="alert" class="warning" hidden></div>
 <p><a href="https://svp-international.qiwa.sa/auth/login?role=labor" target="_blank" rel="noopener noreferrer">Sign in directly on Qiwa ↗</a>
  · Opens a separate session on your device. Your login stays in that tab.</p>
+<p>Connect starts a paid Browser Use Cloud session for up to 30 minutes. Disconnect to stop billing.
+Complete CAPTCHA yourself. Browser Use processes this remote session.</p>
 <p>Enter the QIWA_PREVIEW_TOKEN. The browser session is temporary. You control
 the page; credentials are sent through this service to the browser. Never share
 this page or token. Verify OTP and all booking/payment details yourself.</p>
@@ -70,7 +73,7 @@ this page or token. Verify OTP and all booking/payment details yourself.</p>
 </div>
 <img id="screen" alt="Live Qiwa browser screen">
 <div class="controls">
-  <input id="text" maxlength="256" autocomplete="off" placeholder="Text to type into focused page field">
+  <input type="password" id="text" maxlength="256" autocomplete="off" placeholder="Text to type into focused page field">
   <button id="type">Type text</button>
   <button data-key="Tab">Tab</button><button data-key="Enter">Enter</button>
   <button data-key="Backspace">Backspace</button>
@@ -80,21 +83,23 @@ this page or token. Verify OTP and all booking/payment details yourself.</p>
 <div class="controls">
   <button id="continue">Continue safe step</button>
   <button id="otp">I submitted OTP; continue</button>
-  <button id="cancel">Cancel / stop</button>
+  <button id="cancel">Disconnect</button>
 </div>
 <p class="warning">Click the screenshot to interact. The service will not read credentials,
 submit OTPs, or confirm a booking/payment for you.</p>
 <script>
 const $=id=>document.getElementById(id), screen=$('screen'), status=$('status');
-let socket=null, busy=false, refresh;
+let socket=null, busy=false, refresh, pending;
 function send(events){
-  if(!socket||socket.readyState!==WebSocket.OPEN||busy)return;
+  if(!socket||socket.readyState!==WebSocket.OPEN||busy||socket.stopping)return;
   clearTimeout(refresh);
   busy=true;
   socket.send(JSON.stringify(events));
 }
 async function connect(){
-  if(socket)socket.close();
+  if(socket && socket.readyState!==WebSocket.CLOSED)return;
+  $('connect').disabled=true;
+  pending=new AbortController();
   socket=null;
   busy=false;
   clearTimeout(refresh);
@@ -104,14 +109,17 @@ async function connect(){
   const token=$('token').value;
   $('token').value='';
   try{
-    const response=await fetch('/live/session',{method:'POST',headers:{Authorization:'Bearer '+token}});
+    const response=await fetch('/live/session',{signal:pending.signal,method:'POST',headers:{Authorization:'Bearer '+token}});
     if(!response.ok)throw new Error(response.status===401?'Unauthorized token':'Session request failed: '+response.status);
     const {ticket}=await response.json();
+    pending=null;
+    status.textContent='Starting cloud browser…';
     socket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/live');
-    let initialPolls=6;
+    socket.stopping=false;
     socket.onopen=event=>{if(event.target!==socket)return;socket.send(JSON.stringify({ticket}));send([]);};
     socket.onmessage=event=>{
       if(event.target!==socket)return;
+      if(socket.stopping)return;
       busy=false;
       const frame=JSON.parse(event.data);
       if(frame.status==='blocked'){
@@ -121,17 +129,29 @@ async function connect(){
         status.textContent='Blocked';
         screen.removeAttribute('src');
         $('text').value='';
-        socket.close();
+        clearTimeout(refresh);
         return;
       }
       status.textContent=frame.status||'Connected';
       if(frame.image)screen.src='data:image/jpeg;base64,'+frame.image;
-      if(frame.status==='manual' && initialPolls-- > 0)
+      if(!socket.stopping)
         refresh=setTimeout(()=>{if(event.target===socket)send([]);},1500);
     };
-    socket.onclose=event=>{if(event.target!==socket)return;busy=false;if($('block').hidden)status.textContent='Disconnected';};
-    socket.onerror=()=>{busy=false;status.textContent='WebSocket error';};
-  }catch(error){status.textContent=error.message;}
+    socket.onclose=event=>{
+      if(event.target!==socket)return;
+      clearTimeout(refresh);
+      busy=false;
+      $('connect').disabled=false;
+      $('text').value='';
+      screen.removeAttribute('src');
+      status.textContent=event.reason==='stopped'?'Cloud session stopped':
+        event.code===1008?'Session ticket expired':event.code===1013?'All sessions busy':
+        event.reason==='missing key'?'Set BROWSER_USE_API_KEY on Railway':
+        event.reason==='create failed'?'Cloud start failed. Check API key, credits and active sessions.':
+        'Stop unconfirmed. Check Browser Use Cloud.';
+    };
+    socket.onerror=()=>{status.textContent='WebSocket error';};
+  }catch(error){$('connect').disabled=false;status.textContent=error.message;}
 }
 $('connect').onclick=connect;
 screen.onclick=event=>{
@@ -150,7 +170,16 @@ document.querySelectorAll('[data-key]').forEach(button=>button.onclick=()=>send(
 $('select').onclick=()=>{const choice=$('choice').value;if(choice)send([{kind:'select',choice}]);};
 $('continue').onclick=()=>send([{kind:'continue'}]);
 $('otp').onclick=()=>send([{kind:'afterOtp'}]);
-$('cancel').onclick=()=>{send([{kind:'cancel'}]);if(socket)socket.close();};
+$('cancel').onclick=()=>{
+  pending?.abort();
+  if(socket?.readyState===WebSocket.CONNECTING){socket.close();return;}
+  if(!socket||socket.stopping||socket.readyState!==WebSocket.OPEN)return;
+  clearTimeout(refresh);
+  status.textContent='Stopping…';
+  socket.stopping=true;
+  socket.send("null");
+};
+window.addEventListener('pagehide',()=>socket?.close());
 </script></html>""",
 		headers={'Cache-Control': 'no-store'},
 	)
@@ -245,7 +274,8 @@ async def live(ws: WebSocket):
 		return
 	await ws.accept()
 	authorization = ws.headers.get('authorization', '')
-	if not hmac.compare_digest(authorization.encode(), f'Bearer {token}'.encode()):
+	managed = not hmac.compare_digest(authorization.encode(), f'Bearer {token}'.encode())
+	if managed:
 		try:
 			message = await asyncio.wait_for(ws.receive_json(), 5)
 		except (TimeoutError, WebSocketDisconnect, ValueError):
@@ -261,62 +291,110 @@ async def live(ws: WebSocket):
 		return
 	live_count += 1
 	try:
-		with TemporaryDirectory() as tmp:
-			env = dict(
-				PATH=os.environ['PATH'],
-				HOME=tmp,
-				BH_HOME=tmp,
-				TMPDIR=tmp,
-				ANONYMIZED_TELEMETRY='false',
-				BROWSER_USE_AUTO_LOGIN='0',
-			)
-			if remote_cdp_url := os.environ.get('REMOTE_BROWSER_CDP_URL'):
-				env['REMOTE_BROWSER_CDP_URL'] = remote_cdp_url
-			proc = await asyncio.create_subprocess_exec(
-				sys.executable,
-				'-I',
-				str(Path(__file__).with_name('live.py').resolve()),
-				cwd=tmp,
-				env=env,
-				stdin=asyncio.subprocess.PIPE,
-				stdout=asyncio.subprocess.PIPE,
-				stderr=asyncio.subprocess.DEVNULL,
-				start_new_session=True,
-				limit=2_000_000,
-			)
-			try:
-				loop = asyncio.get_running_loop()
-				deadline = loop.time() + 1800
-				idle = loop.time() + 300
-				while loop.time() < min(idle, deadline):
-					events = await asyncio.wait_for(ws.receive_json(), 45)
-					if not isinstance(events, list) or len(events) > 64 or len(json.dumps(events)) > 16384:
-						break
-					if events:
-						idle = loop.time() + 300
-					proc.stdin.write(json.dumps(events).encode() + b'\n')
-					await proc.stdin.drain()
-					frame = await asyncio.wait_for(proc.stdout.readline(), 30)
-					if not frame:
-						break
-					await ws.send_text(frame.decode())
-					if json.loads(frame).get('status') == 'blocked':
-						break
-			except (WebSocketDisconnect, TimeoutError, ValueError, BrokenPipeError):
-				pass
-			finally:
-				with anyio.CancelScope(shield=True):
-					proc.stdin.close()
-					try:
-						await asyncio.wait_for(proc.wait(), 3)
-					except TimeoutError:
-						with suppress(ProcessLookupError):
-							os.killpg(proc.pid, signal.SIGKILL)
-						await proc.wait()
-					with suppress(RuntimeError, OSError, WebSocketDisconnect):
-						await ws.close(code=1000)
+		if managed:
+			await managed_live(ws)
+		else:
+			await stream_live(ws, os.getenv('REMOTE_BROWSER_CDP_URL'))
 	finally:
 		live_count -= 1
+		with suppress(RuntimeError, OSError, WebSocketDisconnect):
+			await ws.close()
+
+
+def create_cloud():
+	from browser_use_sdk.v4 import BrowserUse
+
+	# Never retry a billable create after an ambiguous network failure.
+	with BrowserUse(timeout=25, max_retries=0) as client:
+		return client.browsers.create(timeout=30, proxy_country_code=None, solve_captchas=False, enable_recording=False)
+
+
+def stop_cloud(session_id):
+	from browser_use_sdk.v4 import BrowserUse
+
+	with BrowserUse(timeout=8, max_retries=2) as client:
+		result = client.browsers.stop(session_id)
+		return result.status.value == 'stopped'
+
+
+async def managed_live(ws: WebSocket):
+	if not os.getenv('BROWSER_USE_API_KEY'):
+		await ws.close(code=1011, reason='missing key')
+		return
+	try:
+		with anyio.CancelScope(shield=True):
+			session = await anyio.to_thread.run_sync(create_cloud)
+	except Exception:
+		# SDK exceptions can include session URLs.
+		await ws.close(code=1011, reason='create failed')
+		return
+	try:
+		if session.cdp_url:
+			await stream_live(ws, session.cdp_url)
+	finally:
+		with anyio.CancelScope(shield=True):
+			stopped = False
+			with suppress(Exception):
+				stopped = await anyio.to_thread.run_sync(stop_cloud, session.id)
+			if not stopped:
+				logging.error('Cloud stop unconfirmed. Check active browsers in Browser Use Cloud.')
+			with suppress(RuntimeError, OSError, WebSocketDisconnect):
+				await ws.close(code=1000 if stopped else 1011, reason='stopped' if stopped else 'stop failed')
+
+
+async def stream_live(ws: WebSocket, remote_cdp_url: str | None):
+	with TemporaryDirectory() as tmp:
+		env = dict(
+			PATH=os.environ['PATH'],
+			HOME=tmp,
+			BH_HOME=tmp,
+			TMPDIR=tmp,
+			ANONYMIZED_TELEMETRY='false',
+			BROWSER_USE_AUTO_LOGIN='0',
+		)
+		if remote_cdp_url:
+			env['REMOTE_BROWSER_CDP_URL'] = remote_cdp_url
+		proc = await asyncio.create_subprocess_exec(
+			sys.executable,
+			'-I',
+			str(Path(__file__).with_name('live.py').resolve()),
+			cwd=tmp,
+			env=env,
+			stdin=asyncio.subprocess.PIPE,
+			stdout=asyncio.subprocess.PIPE,
+			stderr=asyncio.subprocess.DEVNULL,
+			start_new_session=True,
+			limit=2_000_000,
+		)
+		try:
+			loop = asyncio.get_running_loop()
+			deadline = loop.time() + 1800
+			idle = loop.time() + 300
+			while loop.time() < min(idle, deadline):
+				events = await asyncio.wait_for(ws.receive_json(), 45)
+				if not isinstance(events, list) or len(events) > 64 or len(json.dumps(events)) > 16384:
+					break
+				if events:
+					idle = loop.time() + 300
+				proc.stdin.write(json.dumps(events).encode() + b'\n')
+				await proc.stdin.drain()
+				frame = await asyncio.wait_for(proc.stdout.readline(), 30)
+				if not frame:
+					break
+				await ws.send_text(frame.decode())
+				if json.loads(frame).get('status') == 'blocked':
+					break
+		except (WebSocketDisconnect, TimeoutError, ValueError, BrokenPipeError):
+			pass
+		finally:
+			with anyio.CancelScope(shield=True):
+				proc.stdin.close()
+				try:
+					await asyncio.wait_for(proc.wait(), 3)
+				except TimeoutError:
+					with suppress(ProcessLookupError):
+						os.killpg(proc.pid, signal.SIGKILL)
+					await proc.wait()
 
 
 app = Starlette(
