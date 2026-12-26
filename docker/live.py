@@ -108,6 +108,19 @@ def apply(h, event):
 					h.cdp('Input.dispatchMouseEvent', type=phase, x=x, y=y, button='left', clickCount=1)
 
 
+def report_block(h) -> bool:
+	# Return only a numeric support reference, never page text or field values.
+	ref = h.js(r"""(() => {
+		const text = document.body?.innerText || '';
+		if (!/your request was blocked|request rejected|403 forbidden/i.test(text)) return null;
+		return text.match(/support id\s*:?\s*([0-9]{1,32})\b/i)?.[1] || '';
+	})()""")
+	if ref is None:
+		return False
+	print(json.dumps({'status': 'blocked', 'support_id': ref}), file=sys.__stdout__, flush=True)
+	return True
+
+
 async def run(origin=ORIGIN):
 	browser = live_browser(origin)
 	try:
@@ -122,7 +135,7 @@ async def run(origin=ORIGIN):
 		status = 'manual'
 		for line in sys.stdin:
 			events = json.loads(line)
-			if h.js('location.origin') != origin:
+			if h.js('location.origin') != origin or report_block(h):
 				break
 			if events:
 				if status != 'waiting':
@@ -158,7 +171,7 @@ async def run(origin=ORIGIN):
 					if next_step in ('booking', 'review') or (next_step == 'otp' and status != 'waiting'):
 						until, status = 0, next_step
 			image = h.cdp('Page.captureScreenshot', format='jpeg', quality=70)['data']
-			if h.js('location.origin') != origin:
+			if h.js('location.origin') != origin or report_block(h):
 				break
 			print(json.dumps({'image': image, 'status': status}), file=sys.__stdout__, flush=True)
 	finally:
