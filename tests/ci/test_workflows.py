@@ -87,6 +87,18 @@ def test_docker_diagnostics_consume_output_without_sigpipe():
 	assert "dpkg --version | sed -n '1p'" in dockerfile
 
 
+def test_railway_start_command_bypasses_the_browser_use_cli():
+	root = WORKFLOWS.parents[1]
+	dockerfile = (root / 'Dockerfile').read_text()
+	entrypoint = (root / 'docker' / 'entrypoint.sh').read_text()
+	railway = (root / 'railway.toml').read_text()
+	assert 'ENTRYPOINT ["/app/docker/entrypoint.sh"]' in dockerfile
+	assert '/app/.venv/bin/python' in entrypoint
+	assert 'exec "$@"' in entrypoint
+	assert 'exec browser-use "$@"' in entrypoint
+	assert '/app/.venv/bin/python /app/docker/railway_service.py' in railway
+
+
 def test_the_wheel_smoke_test_imports_the_wheel_not_the_checkout():
 	"""`python -c` puts the cwd first on sys.path: run from the repo root it imports ./browser_use, not the wheel."""
 	steps = yaml.safe_load((WORKFLOWS / 'publish.yml').read_text())['jobs']['publish_to_pypi']['steps']
