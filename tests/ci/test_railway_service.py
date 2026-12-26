@@ -8,6 +8,12 @@ from docker import railway_service as service
 def test_railway_service(monkeypatch):
 	client = TestClient(service.app)
 	monkeypatch.delenv('BROWSER_SERVICE_TOKEN', raising=False)
+	assert client.get('/').json() == {
+		'service': 'browser-use',
+		'health': '/health',
+		'task_endpoint': 'POST /run',
+		'live_endpoint': 'WebSocket /live',
+	}
 	assert client.get('/health').json() == {'ok': True}
 	assert client.post('/run').status_code == 503
 	monkeypatch.setenv('BROWSER_SERVICE_TOKEN', 'test-token')

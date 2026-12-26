@@ -32,6 +32,12 @@ async def health(request: Request) -> JSONResponse:
 	return JSONResponse({'ok': True})
 
 
+async def index(request: Request) -> JSONResponse:
+	return JSONResponse(
+		{'service': 'browser-use', 'health': '/health', 'task_endpoint': 'POST /run', 'live_endpoint': 'WebSocket /live'}
+	)
+
+
 async def run_task(request: Request) -> JSONResponse:
 	token = os.getenv('BROWSER_SERVICE_TOKEN')
 	if not token:
@@ -170,6 +176,7 @@ async def live(ws: WebSocket):
 
 app = Starlette(
 	routes=[
+		Route('/', index),
 		WebSocketRoute('/live', live),
 		Route('/qiwa/{page}', preview, methods=['POST']),
 		Route('/health', health),
