@@ -13,7 +13,8 @@ unrelated secrets or volumes, and never forward untrusted users' tasks.
 Opening the service root or `/browser-user` returns a small JSON index. Use
 `/health` to check whether the process is running. Open `/live-ui` for the
 interactive Qiwa browser: enter `QIWA_PREVIEW_TOKEN`, then click and type into
-the screenshot. The UI exchanges the bearer token for a short-lived,
+the screenshot. A teal outline indicates that keyboard input goes to the remote browser.
+Use Tab to advance, Esc to release focus and the optional Send text control for mobile or IME input. The UI exchanges the bearer token for a short-lived,
 single-use WebSocket ticket. Each valid ticket connection creates a paid Browser Use
 Cloud v4 browser with BROWSER_USE_API_KEY (30 minute limit, no proxy, automatic
 CAPTCHA solving and recording disabled). Disconnect requests a provider stop.
