@@ -46,3 +46,14 @@ curl --fail-with-body "$SERVICE_URL/run" \
 Missing configuration returns 503, invalid authorization returns 401, and
 concurrent requests return 429. This API is independent of the Maintakamal
 dashboard, which launches its own Python worker.
+
+## Manual verification on /live-ui
+
+Enter the login details, choose **Sign in after CAPTCHA** and complete the
+challenge yourself. The live worker waits up to three minutes for the same
+disabled Sign in button on the labor login page to become enabled. It never
+reads the challenge response. It clicks once, then pauses for manual OTP.
+Use **Stop waiting** to cancel before verification. Keyboard edits also cancel.
+If verification cannot be detected, sign in manually. After submitting OTP
+yourself, use **I submitted OTP** to resume menu navigation. The operator
+reviews and confirms any booking or payment.
