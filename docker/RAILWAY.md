@@ -10,8 +10,8 @@ Use an isolated service for a single trusted operator. Agents write and execute
 Python and can access resources on the service network. Keep it private, avoid
 unrelated secrets or volumes, and never forward untrusted users' tasks.
 
-Opening the service root returns a small JSON index. Use `/health` to check
-whether the process is running.
+Opening the service root or `/browser-user` returns a small JSON index. Use
+`/health` to check whether the process is running.
 
 Set two private Railway variables before submitting tasks.
 

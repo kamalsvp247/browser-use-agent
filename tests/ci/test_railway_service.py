@@ -14,6 +14,7 @@ def test_railway_service(monkeypatch):
 		'task_endpoint': 'POST /run',
 		'live_endpoint': 'WebSocket /live',
 	}
+	assert client.get('/browser-user').json() == client.get('/').json()
 	assert client.get('/health').json() == {'ok': True}
 	assert client.post('/run').status_code == 503
 	monkeypatch.setenv('BROWSER_SERVICE_TOKEN', 'test-token')
