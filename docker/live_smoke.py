@@ -30,7 +30,10 @@ class Fixture(BaseHTTPRequestHandler):
 		}
 		function booking(){
 			document.body.style.background='lime';
-			document.body.innerHTML = '<select name=examCenter onchange="review()"><option>Choose</option><option value=1>Test Center</option></select>';
+			document.body.innerHTML = '<select name=examCenter onchange="slots()"><option>Choose</option><option value=1>Test Center</option></select>';
+		}
+		function slots(){
+			document.body.innerHTML = '<select name=examTime onchange="review()"><option>Choose</option><option value=1>Morning</option></select>';
 		}
 		function blockPage(){ document.body.innerText = "Your request was blocked. Support ID 123456"; }
 		function review(){
@@ -108,7 +111,10 @@ if __name__ == '__main__':
 					pixel = Image.open(BytesIO(base64.b64decode(frame['image']))).getpixel((500, 500))
 					assert pixel[1] > 220, pixel
 					assert step({'kind': 'select', 'choice': 'Not available'})['status'] == 'manual'
-					assert step({'kind': 'select', 'choice': 'Test Center'})['status'] == 'selected'
+					assert step({'kind': 'plan', 'choices': ['Test Center', 'Morning']})['status'] == 'selecting'
+					assert step()['status'] == 'selecting'
+					assert step()['status'] == 'selecting'
+					assert step()['status'] == 'review'
 					final = step({'kind': 'continue'})
 					assert final['status'] == 'review', final['status']
 					assert Image.open(BytesIO(base64.b64decode(final['image']))).getpixel((500, 500))[1] > 220

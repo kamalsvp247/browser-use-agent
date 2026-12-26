@@ -73,6 +73,7 @@ ADVANCE = r"""(() => {
 # Match only available, explicitly named options. Never guess a slot.
 SELECT = r"""(wanted => {
  if (REVIEW_PAGE) return 'review';
+ if (/verify you are human|checking your browser|enter (the )?(otp|verification code)/i.test(document.body?.innerText || '')) return 'manual';
  const norm = s => s.trim().replace(/\s+/g,' ').toLowerCase();
  if (document.querySelector('input[type=password],input[autocomplete=one-time-code]')) return 'manual';
  const choices = [...document.querySelectorAll('select')].filter(el =>
@@ -80,7 +81,7 @@ SELECT = r"""(wanted => {
     /cent(er|re)|exam|session|slot|date|time|location/i.test(
       [el.name,el.id,el.getAttribute('aria-label'),...[...el.labels].map(l=>l.innerText)].join(' ')));
  const options = choices.flatMap(el => [...el.options].filter(o =>
-    !o.disabled && !o.hidden && o.value && norm(o.text)===norm(wanted)));
+    !o.matches(':disabled') && !o.hidden && o.value && norm(o.text)===norm(wanted)));
  if (options.length !== 1) return 'manual';
  const el = options[0].closest('select');
  el.selectedIndex = options[0].index;
@@ -165,16 +166,30 @@ async def run(origin=ORIGIN):
 		h.new_tab(origin + LOGIN)
 		h.cdp('Emulation.setDeviceMetricsOverride', width=WIDTH, height=HEIGHT, deviceScaleFactor=1, mobile=False)
 		until = 0
+		choices: list[str] = []
 		status = 'manual'
 		for line in sys.stdin:
 			events = json.loads(line)
 			if h.js('location.origin') != origin or report_block(h):
 				break
 			if events:
+				# Any manual interaction interrupts unattended dropdown selection.
+				choices.clear()
 				if status not in ('waiting', 'captcha', 'submitted'):
 					until = 0
 					status = 'manual'
 				for event in events:
+					if event['kind'] == 'plan':
+						requested = event.get('choices')
+						if (
+							status == 'manual'
+							and isinstance(requested, list)
+							and 1 <= len(requested) <= 6
+							and all(isinstance(c, str) and 0 < len(c.strip()) <= 120 for c in requested)
+						):
+							choices = requested.copy()
+							until, status = time.monotonic() + 60, 'selecting'
+						break
 					if event['kind'] == 'armLogin':
 						if status not in ('waiting', 'captcha', 'submitted'):
 							status = h.js(LOGIN_STEP + "('arm')")
@@ -208,6 +223,17 @@ async def run(origin=ORIGIN):
 			elif until:
 				if time.monotonic() >= until:
 					until, status = 0, 'manual'
+				elif status == 'selecting':
+					if h.js(REVIEW):
+						until, status = 0, 'review'
+					elif not choices:
+						until, status = 0, 'selected'
+					else:
+						result = h.js(SELECT + '(' + json.dumps(choices[0]) + ')')
+						if result == 'selected':
+							choices.pop(0)
+						else:
+							until, status = 0, result
 				elif status in ('captcha', 'submitted'):
 					previous = status
 					mode = 'poll' if status == 'captcha' else 'observe'
