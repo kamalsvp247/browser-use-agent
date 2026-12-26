@@ -57,6 +57,9 @@ input,button{font:inherit;padding:.55rem;margin:.2rem}#screen{display:block;widt
 #status{font-weight:600}.controls{margin:.5rem 0}.warning{color:#7a2c00}
 </style>
 <h1>Qiwa live browser</h1>
+<div id="block" role="alert" class="warning" hidden></div>
+<p><a href="https://svp-international.qiwa.sa/auth/login?role=labor" target="_blank" rel="noopener noreferrer">Sign in directly on Qiwa ↗</a>
+ · Opens a separate session on your device. Your login stays in that tab.</p>
 <p>Enter the QIWA_PREVIEW_TOKEN. The browser session is temporary. You control
 the page; credentials are sent through this service to the browser. Never share
 this page or token. Verify OTP and all booking/payment details yourself.</p>
@@ -83,14 +86,20 @@ this page or token. Verify OTP and all booking/payment details yourself.</p>
 submit OTPs, or confirm a booking/payment for you.</p>
 <script>
 const $=id=>document.getElementById(id), screen=$('screen'), status=$('status');
-let socket=null, busy=false;
+let socket=null, busy=false, refresh;
 function send(events){
   if(!socket||socket.readyState!==WebSocket.OPEN||busy)return;
+  clearTimeout(refresh);
   busy=true;
   socket.send(JSON.stringify(events));
 }
 async function connect(){
   if(socket)socket.close();
+  socket=null;
+  busy=false;
+  clearTimeout(refresh);
+  $('block').hidden=true;
+  screen.removeAttribute('src');
   status.textContent='Authenticating…';
   const token=$('token').value;
   $('token').value='';
@@ -99,14 +108,28 @@ async function connect(){
     if(!response.ok)throw new Error(response.status===401?'Unauthorized token':'Session request failed: '+response.status);
     const {ticket}=await response.json();
     socket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/live');
-    socket.onopen=()=>{socket.send(JSON.stringify({ticket}));send([]);};
+    let initialPolls=6;
+    socket.onopen=event=>{if(event.target!==socket)return;socket.send(JSON.stringify({ticket}));send([]);};
     socket.onmessage=event=>{
+      if(event.target!==socket)return;
       busy=false;
       const frame=JSON.parse(event.data);
+      if(frame.status==='blocked'){
+        $('block').textContent='Qiwa blocked this remote session. Contact Qiwa support'+
+          (frame.support_id?' with Support ID '+frame.support_id:'')+'.';
+        $('block').hidden=false;
+        status.textContent='Blocked';
+        screen.removeAttribute('src');
+        $('text').value='';
+        socket.close();
+        return;
+      }
       status.textContent=frame.status||'Connected';
       if(frame.image)screen.src='data:image/jpeg;base64,'+frame.image;
+      if(frame.status==='manual' && initialPolls-- > 0)
+        refresh=setTimeout(()=>{if(event.target===socket)send([]);},1500);
     };
-    socket.onclose=()=>{busy=false;status.textContent='Disconnected';};
+    socket.onclose=event=>{if(event.target!==socket)return;busy=false;if($('block').hidden)status.textContent='Disconnected';};
     socket.onerror=()=>{busy=false;status.textContent='WebSocket error';};
   }catch(error){status.textContent=error.message;}
 }
@@ -277,6 +300,8 @@ async def live(ws: WebSocket):
 					if not frame:
 						break
 					await ws.send_text(frame.decode())
+					if json.loads(frame).get('status') == 'blocked':
+						break
 			except (WebSocketDisconnect, TimeoutError, ValueError, BrokenPipeError):
 				pass
 			finally:

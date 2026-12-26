@@ -32,8 +32,9 @@ class Fixture(BaseHTTPRequestHandler):
 			document.body.style.background='lime';
 			document.body.innerHTML = '<select name=examCenter onchange="review()"><option>Choose</option><option value=1>Test Center</option></select>';
 		}
+		function blockPage(){ document.body.innerText = "Your request was blocked. Support ID 123456"; }
 		function review(){
-			document.body.innerHTML = '<h1>Review your appointment</h1><button onclick="document.body.style.background=String.fromCharCode(114,101,100)">Book exam</button>';
+			document.body.innerHTML = '<h1>Review your appointment</h1><button onclick="document.body.style.background=String.fromCharCode(114,101,100)">Book exam</button><button onclick="blockPage()">Block fixture</button>';
 		}
 		</script>""")
 
@@ -103,5 +104,7 @@ if __name__ == '__main__':
 					assert final['status'] == 'review', final['status']
 					assert Image.open(BytesIO(base64.b64decode(final['image']))).getpixel((500, 500))[1] > 220
 					print('Manual verification, OTP pause, booking navigation and review stop passed')
-					ws.send_json(None)
+					blocked = step({'kind': 'click', 'x': 40, 'y': 155})
+					assert blocked['status'] == 'blocked', blocked['status']
+					assert blocked['support_id'] == '123456'
 					assert ws.receive()['type'] == 'websocket.close'
