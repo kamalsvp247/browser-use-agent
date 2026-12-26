@@ -177,6 +177,7 @@ async def live(ws: WebSocket):
 app = Starlette(
 	routes=[
 		Route('/', index),
+		Route('/browser-user', index),
 		WebSocketRoute('/live', live),
 		Route('/qiwa/{page}', preview, methods=['POST']),
 		Route('/health', health),
