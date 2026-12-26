@@ -13,8 +13,10 @@ def test_railway_service(monkeypatch):
 		'health': '/health',
 		'task_endpoint': 'POST /run',
 		'live_endpoint': 'WebSocket /live',
+		'live_ui': '/live-ui',
 	}
 	assert client.get('/browser-user').json() == client.get('/').json()
+	assert 'QIWA_PREVIEW_TOKEN' in client.get('/live-ui').text
 	assert client.get('/health').json() == {'ok': True}
 	assert client.post('/run').status_code == 503
 	monkeypatch.setenv('BROWSER_SERVICE_TOKEN', 'test-token')
@@ -106,14 +108,49 @@ def test_live_passes_remote_cdp_url_only_to_browser_worker(monkeypatch):
 
 
 def test_live_requires_private_bearer(monkeypatch):
-	from pytest import raises
-	from starlette.websockets import WebSocketDisconnect
-
 	monkeypatch.setenv('QIWA_PREVIEW_TOKEN', 'private-test')
 	with TestClient(service.app) as client:
-		with raises(WebSocketDisconnect):
-			with client.websocket_connect('/live'):
-				pass
+		with client.websocket_connect('/live') as ws:
+			ws.send_json({'ticket': 'invalid'})
+			assert ws.receive()['code'] == 1008
 		monkeypatch.setattr(service, 'live_count', 2)
 		with client.websocket_connect('/live', headers={'Authorization': 'Bearer private-test'}) as ws:
 			assert ws.receive()['code'] == 1013
+
+
+def test_live_ui_uses_single_use_ticket(monkeypatch):
+	class Input:
+		def write(self, data):
+			pass
+
+		async def drain(self):
+			pass
+
+		def close(self):
+			pass
+
+	class Output:
+		async def readline(self):
+			return b'{"image":"","status":"manual"}\n'
+
+	process = Mock(returncode=0, stdin=Input(), stdout=Output())
+	process.wait = AsyncMock(return_value=0)
+	spawn = AsyncMock(return_value=process)
+	monkeypatch.setenv('QIWA_PREVIEW_TOKEN', 'preview-test')
+	monkeypatch.setattr(service, 'live_count', 0)
+	service.live_tickets.clear()
+	monkeypatch.setattr(service.asyncio, 'create_subprocess_exec', spawn)
+
+	with TestClient(service.app) as client:
+		assert client.post('/live/session').status_code == 401
+		response = client.post('/live/session', headers={'Authorization': 'Bearer preview-test'})
+		assert response.headers['cache-control'] == 'no-store'
+		ticket = response.json()['ticket']
+		with client.websocket_connect('/live') as ws:
+			ws.send_json({'ticket': ticket})
+			ws.send_json([])
+			assert ws.receive_json()['status'] == 'manual'
+		with client.websocket_connect('/live') as ws:
+			ws.send_json({'ticket': ticket})
+			assert ws.receive()['code'] == 1008
+	assert spawn.await_count == 1

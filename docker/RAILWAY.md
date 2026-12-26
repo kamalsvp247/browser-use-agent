@@ -11,7 +11,11 @@ Python and can access resources on the service network. Keep it private, avoid
 unrelated secrets or volumes, and never forward untrusted users' tasks.
 
 Opening the service root or `/browser-user` returns a small JSON index. Use
-`/health` to check whether the process is running.
+`/health` to check whether the process is running. Open `/live-ui` for the
+interactive Qiwa browser: enter `QIWA_PREVIEW_TOKEN`, then click and type into
+the screenshot. The UI exchanges the bearer token for a short-lived,
+single-use WebSocket ticket. Keep the token private; the browser is temporary,
+and you must handle OTP and booking/payment confirmation yourself.
 
 Set two private Railway variables before submitting tasks.
 
