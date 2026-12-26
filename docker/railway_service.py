@@ -4,6 +4,7 @@ import asyncio
 import hmac
 import json
 import os
+import secrets
 import signal
 import sys
 from contextlib import suppress
@@ -15,13 +16,14 @@ import uvicorn
 from pydantic import BaseModel, Field, ValidationError
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import HTMLResponse, JSONResponse
 from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from browser_use import Agent, Browser
 
 busy = asyncio.Lock()
+live_tickets: dict[str, float] = {}
 
 
 class Task(BaseModel):
@@ -34,8 +36,114 @@ async def health(request: Request) -> JSONResponse:
 
 async def index(request: Request) -> JSONResponse:
 	return JSONResponse(
-		{'service': 'browser-use', 'health': '/health', 'task_endpoint': 'POST /run', 'live_endpoint': 'WebSocket /live'}
+		{
+			'service': 'browser-use',
+			'health': '/health',
+			'task_endpoint': 'POST /run',
+			'live_endpoint': 'WebSocket /live',
+			'live_ui': '/live-ui',
+		}
 	)
+
+
+async def live_ui(request: Request) -> HTMLResponse:
+	return HTMLResponse(
+		"""<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Qiwa live browser</title>
+<style>
+body{font:16px system-ui;max-width:900px;margin:2rem auto;padding:0 1rem;color:#17202a}
+input,button{font:inherit;padding:.55rem;margin:.2rem}#screen{display:block;width:100%;height:auto;border:1px solid #888;touch-action:none}
+#status{font-weight:600}.controls{margin:.5rem 0}.warning{color:#7a2c00}
+</style>
+<h1>Qiwa live browser</h1>
+<p>Enter the QIWA_PREVIEW_TOKEN. The browser session is temporary. You control
+the page; credentials are sent through this service to the browser. Never share
+this page or token. Verify OTP and all booking/payment details yourself.</p>
+<div class="controls">
+  <input id="token" type="password" autocomplete="off" placeholder="QIWA_PREVIEW_TOKEN">
+  <button id="connect">Connect</button>
+  <span id="status">Disconnected</span>
+</div>
+<img id="screen" alt="Live Qiwa browser screen">
+<div class="controls">
+  <input id="text" maxlength="256" autocomplete="off" placeholder="Text to type into focused page field">
+  <button id="type">Type text</button>
+  <button data-key="Tab">Tab</button><button data-key="Enter">Enter</button>
+  <button data-key="Backspace">Backspace</button>
+  <input id="choice" maxlength="120" autocomplete="off" placeholder="Exact visible option">
+  <button id="select">Select option</button>
+</div>
+<div class="controls">
+  <button id="continue">Continue safe step</button>
+  <button id="otp">I submitted OTP; continue</button>
+  <button id="cancel">Cancel / stop</button>
+</div>
+<p class="warning">Click the screenshot to interact. The service will not read credentials,
+submit OTPs, or confirm a booking/payment for you.</p>
+<script>
+const $=id=>document.getElementById(id), screen=$('screen'), status=$('status');
+let socket=null, busy=false;
+function send(events){
+  if(!socket||socket.readyState!==WebSocket.OPEN||busy)return;
+  busy=true;
+  socket.send(JSON.stringify(events));
+}
+async function connect(){
+  if(socket)socket.close();
+  status.textContent='Authenticating…';
+  const token=$('token').value;
+  $('token').value='';
+  try{
+    const response=await fetch('/live/session',{method:'POST',headers:{Authorization:'Bearer '+token}});
+    if(!response.ok)throw new Error(response.status===401?'Unauthorized token':'Session request failed: '+response.status);
+    const {ticket}=await response.json();
+    socket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/live');
+    socket.onopen=()=>{socket.send(JSON.stringify({ticket}));send([]);};
+    socket.onmessage=event=>{
+      busy=false;
+      const frame=JSON.parse(event.data);
+      status.textContent=frame.status||'Connected';
+      if(frame.image)screen.src='data:image/jpeg;base64,'+frame.image;
+    };
+    socket.onclose=()=>{busy=false;status.textContent='Disconnected';};
+    socket.onerror=()=>{busy=false;status.textContent='WebSocket error';};
+  }catch(error){status.textContent=error.message;}
+}
+$('connect').onclick=connect;
+screen.onclick=event=>{
+  const r=screen.getBoundingClientRect();
+  send([{kind:'click',x:Math.round((event.clientX-r.left)*screen.naturalWidth/r.width),
+    y:Math.round((event.clientY-r.top)*screen.naturalHeight/r.height)}]);
+};
+screen.onwheel=event=>{
+  event.preventDefault();
+  const r=screen.getBoundingClientRect();
+  send([{kind:'scroll',x:Math.round((event.clientX-r.left)*screen.naturalWidth/r.width),
+    y:Math.round((event.clientY-r.top)*screen.naturalHeight/r.height),dy:Math.round(event.deltaY)}]);
+};
+$('type').onclick=()=>{const text=$('text').value;if(text){send([{kind:'text',text}]);$('text').value='';}};
+document.querySelectorAll('[data-key]').forEach(button=>button.onclick=()=>send([{kind:'key',key:button.dataset.key}]));
+$('select').onclick=()=>{const choice=$('choice').value;if(choice)send([{kind:'select',choice}]);};
+$('continue').onclick=()=>send([{kind:'continue'}]);
+$('otp').onclick=()=>send([{kind:'afterOtp'}]);
+$('cancel').onclick=()=>{send([{kind:'cancel'}]);if(socket)socket.close();};
+</script></html>""",
+		headers={'Cache-Control': 'no-store'},
+	)
+
+
+async def live_session(request: Request) -> JSONResponse:
+	token = os.getenv('QIWA_PREVIEW_TOKEN')
+	if not token or not hmac.compare_digest(request.headers.get('authorization', '').encode(), f'Bearer {token}'.encode()):
+		return JSONResponse({'error': 'Unauthorized'}, 401)
+	now = asyncio.get_running_loop().time()
+	for ticket, expires_at in list(live_tickets.items()):
+		if expires_at <= now:
+			live_tickets.pop(ticket, None)
+	ticket = secrets.token_urlsafe(32)
+	live_tickets[ticket] = now + 60
+	return JSONResponse({'ticket': ticket}, headers={'Cache-Control': 'no-store'})
 
 
 async def run_task(request: Request) -> JSONResponse:
@@ -109,10 +217,22 @@ live_count = 0
 async def live(ws: WebSocket):
 	global live_count
 	token = os.getenv('QIWA_PREVIEW_TOKEN')
-	if not token or not hmac.compare_digest(ws.headers.get('authorization', '').encode(), f'Bearer {token}'.encode()):
+	if not token:
 		await ws.close()
 		return
 	await ws.accept()
+	authorization = ws.headers.get('authorization', '')
+	if not hmac.compare_digest(authorization.encode(), f'Bearer {token}'.encode()):
+		try:
+			message = await asyncio.wait_for(ws.receive_json(), 5)
+		except (TimeoutError, WebSocketDisconnect, ValueError):
+			await ws.close(code=1008)
+			return
+		ticket = message.get('ticket') if isinstance(message, dict) else None
+		expires_at = live_tickets.pop(ticket, None) if isinstance(ticket, str) else None
+		if expires_at is None or expires_at <= asyncio.get_running_loop().time():
+			await ws.close(code=1008)
+			return
 	if live_count >= 2:
 		await ws.close(code=1013)
 		return
@@ -178,6 +298,8 @@ app = Starlette(
 	routes=[
 		Route('/', index),
 		Route('/browser-user', index),
+		Route('/live-ui', live_ui),
+		Route('/live/session', live_session, methods=['POST']),
 		WebSocketRoute('/live', live),
 		Route('/qiwa/{page}', preview, methods=['POST']),
 		Route('/health', health),
