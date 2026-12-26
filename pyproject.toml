@@ -41,6 +41,9 @@ google = []  # same for Google
 mcp = []  # kept so existing `browser-use[mcp]` installs resolve; mcp is a core dependency
 cli = []  # same for `browser-use[cli]` (0.x docs, install-script.yml); the CLI is part of the package
 all = ["browser-use[anthropic,google]"]
+railway = [
+    "browser-use-sdk==3.12.1",
+]
 
 [project.urls]
 Homepage = "https://browser-use.com"

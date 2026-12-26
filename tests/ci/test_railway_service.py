@@ -139,6 +139,11 @@ def test_live_ui_uses_single_use_ticket(monkeypatch):
 	monkeypatch.setenv('QIWA_PREVIEW_TOKEN', 'preview-test')
 	monkeypatch.setattr(service, 'live_count', 0)
 	service.live_tickets.clear()
+	monkeypatch.setenv('BROWSER_USE_API_KEY', 'mock')
+	create = Mock(return_value=Mock(id='owned', cdp_url='https://session.test'))
+	stop = Mock(return_value=True)
+	monkeypatch.setattr(service, 'create_cloud', create)
+	monkeypatch.setattr(service, 'stop_cloud', stop)
 	monkeypatch.setattr(service.asyncio, 'create_subprocess_exec', spawn)
 
 	with TestClient(service.app) as client:
@@ -150,7 +155,50 @@ def test_live_ui_uses_single_use_ticket(monkeypatch):
 			ws.send_json({'ticket': ticket})
 			ws.send_json([])
 			assert ws.receive_json()['status'] == 'manual'
+			ws.send_json(None)
+			assert ws.receive()['reason'] == 'stopped'
 		with client.websocket_connect('/live') as ws:
 			ws.send_json({'ticket': ticket})
 			assert ws.receive()['code'] == 1008
+	create.assert_called_once_with()
+	stop.assert_called_once_with('owned')
+	env = spawn.call_args.kwargs['env']
+	assert env['REMOTE_BROWSER_CDP_URL'] == 'https://session.test'
+	assert 'BROWSER_USE_API_KEY' not in env
 	assert spawn.await_count == 1
+
+
+async def test_managed_live_stops_on_failure(monkeypatch):
+	import pytest
+
+	monkeypatch.setenv('BROWSER_USE_API_KEY', 'mock')
+	monkeypatch.setattr(service, 'create_cloud', Mock(return_value=Mock(id='owned', cdp_url='https://session.test')))
+	monkeypatch.setattr(service, 'stream_live', AsyncMock(side_effect=OSError))
+	stop = Mock(return_value=True)
+	monkeypatch.setattr(service, 'stop_cloud', stop)
+	with pytest.raises(OSError):
+		await service.managed_live(AsyncMock())
+	stop.assert_called_once_with('owned')
+
+
+async def test_managed_live_missing_key(monkeypatch):
+	monkeypatch.delenv('BROWSER_USE_API_KEY', raising=False)
+	ws = AsyncMock()
+	with patch.object(service, 'create_cloud') as create:
+		await service.managed_live(ws)
+	create.assert_not_called()
+	ws.close.assert_awaited_once_with(code=1011, reason='missing key')
+
+
+async def test_managed_live_missing_url_stop_failure(monkeypatch):
+	monkeypatch.setenv('BROWSER_USE_API_KEY', 'mock')
+	ws = AsyncMock()
+	with (
+		patch.object(service, 'create_cloud', return_value=Mock(id='owned', cdp_url=None)),
+		patch.object(service, 'stop_cloud', side_effect=TimeoutError) as stop,
+		patch.object(service, 'stream_live') as stream,
+	):
+		await service.managed_live(ws)
+	stream.assert_not_called()
+	stop.assert_called_once_with('owned')
+	ws.close.assert_awaited_once_with(code=1011, reason='stop failed')
