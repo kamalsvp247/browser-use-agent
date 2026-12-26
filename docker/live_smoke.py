@@ -18,8 +18,8 @@ class Fixture(BaseHTTPRequestHandler):
 		self.send_header('Content-Type', 'text/html')
 		self.end_headers()
 		self.wfile.write(b"""<style>body{margin:0;background:red}input,button{display:block;width:200px;height:50px;box-sizing:border-box}</style>
-		<input type=password><button onclick="window.verified=true">Manual step</button>
-		<button onclick="if(window.verified && document.querySelector('input').value==='fixture') otp()">Sign in</button>
+		<input type=password><button class="g-recaptcha" onclick="window.verified=true;document.querySelector('button[disabled]').disabled=false">Manual step</button>
+		<button disabled onclick="if(window.verified && document.querySelector('input').value==='fixture') otp()">Sign in</button>
 		<script>
 		function otp(){
 			document.body.innerHTML = '<input autocomplete="one-time-code"><button onclick="home()">Verify</button>';
@@ -78,12 +78,21 @@ if __name__ == '__main__':
 						step(
 							{'kind': 'click', 'x': 50, 'y': 20},
 							{'kind': 'text', 'text': 'fixture'},
-							{'kind': 'click', 'x': 50, 'y': 75},
 						)['status']
 						== 'manual'
 					)
-					assert step({'kind': 'continue'})['status'] == 'submitted'
+					assert step({'kind': 'armLogin'})['status'] == 'captcha'
+					assert step()['status'] == 'captcha'
+					assert step({'kind': 'continue'})['status'] == 'captcha'
+					assert step({'kind': 'key', 'key': 'ArrowRight'})['status'] == 'manual'
+					assert step({'kind': 'armLogin'})['status'] == 'captcha'
+					assert step({'kind': 'cancel'})['status'] == 'manual'
+					assert step()['status'] == 'manual'
+					assert step({'kind': 'armLogin'})['status'] == 'captcha'
+					assert step({'kind': 'click', 'x': 50, 'y': 75})['status'] == 'captcha'
+					assert step()['status'] == 'submitted'
 					assert step()['status'] == 'otp'
+					assert step({'kind': 'armLogin'})['status'] == 'otp'
 					assert step({'kind': 'continue'})['status'] == 'otp'
 					assert step({'kind': 'afterOtp'})['status'] == 'waiting'
 					assert step()['status'] == 'waiting'

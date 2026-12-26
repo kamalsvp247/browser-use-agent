@@ -17,6 +17,39 @@ WIDTH, HEIGHT = 1024, 768
 # read credentials, submit OTPs, or confirm a booking or payment.
 REVIEW = r"""/confirm (?:your )?(?:booking|appointment|reservation)|payment|(?:booking|reservation|appointment) (?:summary|review|confirmation)|pay now|review (?:your )?(?:appointment|booking|reservation)/i.test(document.body?.innerText || '')"""
 
+# Observe only the site's own sign-in control. Never enter a challenge iframe.
+LOGIN_STEP = r"""(mode => {
+ const visible = el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible';
+ const text = document.body?.innerText || '';
+ if (REVIEW_PAGE) return 'review';
+ if ([...document.querySelectorAll('input[autocomplete=one-time-code],input[name*=otp i]')].some(visible) ||
+     /one.time (password|code)|enter (the )?(otp|verification code)/i.test(text)) return 'otp';
+ if (mode === 'observe') return 'submitted';
+ if (location.pathname !== '/auth/login' || location.search !== '?role=labor' ||
+     ![...document.querySelectorAll('input[type=password]')].some(visible)) return 'manual';
+ const buttons = [...document.querySelectorAll('button')].filter(el =>
+   visible(el) && /^(sign in|log in|login)$/i.test(el.innerText.trim()));
+ if (buttons.length !== 1) return 'manual';
+ const button = buttons[0];
+ if (button.form && new URL(button.formAction || button.form.action, location.href).origin !== location.origin)
+   return 'manual';
+ const disabled = button.matches(':disabled') || button.getAttribute('aria-disabled') === 'true';
+ if (mode === 'arm') {
+   const widget = [...document.querySelectorAll('.g-recaptcha,iframe[title*="recaptcha" i],iframe[src*="/recaptcha/"]')]
+     .some(visible);
+   if (!widget || !disabled) return 'unarmed';
+   button.__liveWaiting = true;
+   button.addEventListener('click', () => { button.__liveWaiting = false; }, {once:true});
+   return 'captcha';
+ }
+ if (!button.__liveWaiting) return 'manual';
+ if (disabled) return 'captcha';
+ button.__liveWaiting = false;
+ button.click();
+ return 'submitted';
+})""".replace('REVIEW_PAGE', REVIEW)
+
+
 ADVANCE = r"""(() => {
  if (REVIEW_PAGE) return 'review';
  const visible = el => el.getClientRects().length && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
@@ -138,10 +171,19 @@ async def run(origin=ORIGIN):
 			if h.js('location.origin') != origin or report_block(h):
 				break
 			if events:
-				if status != 'waiting':
+				if status not in ('waiting', 'captcha', 'submitted'):
 					until = 0
 					status = 'manual'
 				for event in events:
+					if event['kind'] == 'armLogin':
+						if status not in ('waiting', 'captcha', 'submitted'):
+							status = h.js(LOGIN_STEP + "('arm')")
+							until = time.monotonic() + 180 if status == 'captcha' else 0
+						break
+					if status in ('captcha', 'submitted') and event['kind'] in ('continue', 'afterOtp', 'select'):
+						break
+					if status == 'captcha' and event['kind'] in ('text', 'key'):
+						until, status = 0, 'manual'
 					if event['kind'] == 'afterOtp':
 						# Only navigate the menu. The operator submits the code.
 						until = time.monotonic() + 120
@@ -166,6 +208,14 @@ async def run(origin=ORIGIN):
 			elif until:
 				if time.monotonic() >= until:
 					until, status = 0, 'manual'
+				elif status in ('captcha', 'submitted'):
+					previous = status
+					mode = 'poll' if status == 'captcha' else 'observe'
+					status = h.js(LOGIN_STEP + f"('{mode}')")
+					if previous == 'captcha' and status == 'submitted':
+						until = time.monotonic() + 20
+					elif status not in ('captcha', 'submitted'):
+						until = 0
 				else:
 					next_step = h.js(ADVANCE.replace('ALLOW_LOGIN', 'false'))
 					if next_step in ('booking', 'review') or (next_step == 'otp' and status != 'waiting'):

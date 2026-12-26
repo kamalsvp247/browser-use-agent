@@ -71,9 +71,15 @@ this page or token. Verify OTP and all booking/payment details yourself.</p>
 <div class="controls">
   <input id="token" type="password" autocomplete="off" placeholder="QIWA_PREVIEW_TOKEN">
   <button id="connect">Connect</button>
-  <span id="status">Disconnected</span>
+  <span id="status" role="status">Disconnected</span>
 </div>
 <p id="keyboard">Click a field in the remote screen and type directly. Tab moves between fields. Esc releases the keyboard.</p>
+<div class="controls">
+  <button id="armLogin" disabled>Sign in after CAPTCHA</button>
+  <button id="stopWait" disabled>Stop waiting</button>
+  <p>Enter email and password first. Choose Sign in after CAPTCHA, then solve it yourself.
+  When Qiwa enables Sign in, the browser clicks once. Editing text cancels the wait. Submit OTP and confirm bookings yourself.</p>
+</div>
 <img id="screen" tabindex="-1" draggable="false" aria-describedby="keyboard" alt="Live Qiwa browser screen">
 <div class="controls">
   <input type="password" id="text" maxlength="256" autocomplete="off" placeholder="Optional text input">
@@ -148,7 +154,16 @@ async function connect(){
         clearTimeout(refresh);
         return;
       }
-      status.textContent=frame.status||'Connected';
+      const waiting=frame.status==='captcha';
+      $('armLogin').disabled=waiting||['submitted','otp','review','booking','waiting'].includes(frame.status);
+      $('stopWait').disabled=!waiting;
+      status.textContent=({
+        captcha:'Waiting up to 3 minutes for manual CAPTCHA verification',
+        unarmed:'Cannot verify the waiting state. Please sign in manually.',
+        submitted:'Sign in clicked once. Waiting for the next screen.',
+        otp:'Enter and submit your OTP yourself.',
+        review:'Review and confirm the booking yourself.'
+      })[frame.status]||frame.status||'Connected';
       if(frame.image)screen.src='data:image/jpeg;base64,'+frame.image;
       if(socket.queue.length){send([]);return;}
       refresh=setTimeout(()=>{if(event.target===socket)send([]);},1500);
@@ -159,6 +174,8 @@ async function connect(){
       busy=false;
       socket.queue.length=0;
       screen.blur();
+      $('armLogin').disabled=true;
+      $('stopWait').disabled=true;
       $('connect').disabled=false;
       $('text').value='';
       screen.removeAttribute('src');
@@ -202,6 +219,8 @@ screen.onwheel=event=>{
 $('type').onclick=()=>{const text=$('text').value;if(text){send([{kind:'text',text}]);$('text').value='';}};
 document.querySelectorAll('[data-key]').forEach(button=>button.onclick=()=>send([{kind:'key',key:button.dataset.key}]));
 $('select').onclick=()=>{const choice=$('choice').value;if(choice)send([{kind:'select',choice}]);};
+$('armLogin').onclick=()=>send([{kind:'armLogin'}]);
+$('stopWait').onclick=()=>send([{kind:'cancel'}]);
 $('continue').onclick=()=>send([{kind:'continue'}]);
 $('otp').onclick=()=>send([{kind:'afterOtp'}]);
 $('cancel').onclick=()=>{
